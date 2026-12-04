@@ -138,13 +138,13 @@ select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:va
 .actions{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid #2e3237;padding:12px 16px max(12px,env(safe-area-inset-bottom));display:grid;gap:10px}
 .actions .row{margin:0}
 .note{background:var(--pan);border-radius:12px;padding:12px;margin:10px 0}
-.note a{color:var(--y);font-weight:700}
+.note a.go{text-decoration:none;width:100%}
 </style>
 <section id="review" class="screen" hidden>
   <div class="wrap">
     <div class="rh"><h2>This scan</h2><button class="btn" id="backBtn">Keep scanning</button></div>
     <p class="sum" id="sum"></p>
-    <div id="saved" class="note" hidden>Saved to Downloads as <b id="fname"></b>. Open Shelf Map in Claude, go to <b>Scan</b>, tap <b>Load scan file</b> and pick it. <br><a href="https://claude.ai/artifact/WJJvtw8i9R8gDyLAFjFHt3" target="_blank" rel="noopener">Open Shelf Map</a></div>
+    <div id="saved" class="note" hidden><p style="margin:0 0 10px">Saved <b id="fname"></b> to Downloads. In Shelf Map, tap <b>Load scan file</b> and pick it; it's the newest file.</p><a class="btn pri go" id="openMap" href="https://claude.ai/artifact/WJJvtw8i9R8gDyLAFjFHt3#scan" target="_blank" rel="noopener">Open Shelf Map</a></div>
     <div id="bays"></div>
     <p class="small">Tap a frame to mark it for removal before saving.</p>
   </div>
@@ -387,6 +387,7 @@ async function saveFile() {
     await clearFrames();
     S.frames = []; S.seen.clear(); S.pending.clear();
     $('#fname').textContent = name; $('#saved').hidden = false;
+    setTimeout(() => { try { window.open($('#openMap').href, '_blank', 'noopener'); } catch {} }, 700);
     $('#bays').innerHTML = ''; $('#sum').textContent = 'Scan file saved and frames cleared from the scanner.';
   } catch (e) { alert((e && e.message) || 'Could not save the file.'); }
   btn.textContent = 'Save scan file'; btn.disabled = !S.frames.length;
