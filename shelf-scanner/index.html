@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181b">
+<title>Shelf Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a warehouse handheld: big targets, few words, glanceable in an aisle
+   IDEA: the rack location tag, safety yellow on black, riding over a live camera
+   PICTURE: the camera itself, full screen, with the bay tag and a speed light on top
+   COLOUR and TYPE: charcoal #16181b, safety yellow #ffcc00, go-green and stop-red for speed; Barlow Condensed numbers, Barlow text
+   LAYOUT: one screen at a time: start, scan, review */
+:root{--bg:#16181b;--pan:#22262a;--ink:#f2f1ec;--mute:#a3a9b0;--y:#ffcc00;--yk:#16181b;--go:#3ccf7a;--warn:#ffb020;--stop:#ff5a4a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;-webkit-text-size-adjust:100%;overscroll-behavior:none}
+h1,h2,b.code,.code{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700;line-height:1.05}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.btn{min-height:48px;padding:10px 18px;border-radius:12px;border:1px solid #3a4046;background:var(--pan);font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn.pri{background:var(--y);border-color:var(--y);color:var(--yk)}
+.btn.danger{color:var(--stop);border-color:var(--stop);background:transparent}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column}
+.screen[hidden]{display:none}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#start{overflow:auto;padding:max(24px,env(safe-area-inset-top)) 20px 32px}
+#start .wrap{max-width:560px;margin:0 auto;width:100%}
+.mark{display:flex;align-items:center;gap:12px;margin:8px 0 22px}
+.mark i{width:16px;height:34px;background:var(--y);border-radius:3px;display:block}
+.mark h1{font-size:40px;margin:0}
+.steps{list-style:none;margin:0 0 24px;padding:0;display:grid;gap:12px}
+.steps li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;background:var(--pan);border-radius:14px;padding:14px}
+.steps b.code{font-size:32px;color:var(--y);text-align:center}
+.steps p{margin:0;color:var(--mute)}.steps strong{color:var(--ink);display:block}
+.go{width:100%;min-height:64px;font-size:22px;border-radius:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.row .btn{flex:1}
+.err{color:var(--stop);font-weight:600}
+.small{font-size:14px;color:var(--mute)}
+label.set{display:grid;gap:6px;font-size:14px;color:var(--mute);margin-top:18px}
+select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:var(--pan);padding:8px 12px;font-size:16px}
+</style>
+<section id="start" class="screen">
+  <div class="wrap">
+    <div class="mark"><i></i><h1>Shelf Scanner</h1></div>
+    <ol class="steps">
+      <li><b class="code">1</b><p><strong>Point at a bay tag.</strong>The scanner reads it and starts that bay.</p></li>
+      <li><b class="code">2</b><p><strong>Walk the shelf slowly.</strong>Keep the light green. Frames and barcodes are captured for you.</p></li>
+      <li><b class="code">3</b><p><strong>Tap Done, then Save scan file.</strong>Load that file in Shelf Map and Claude reads the labels.</p></li>
+    </ol>
+    <button class="btn pri go" id="goBtn">Start camera</button>
+    <p id="camErr" class="err" hidden></p>
+    <div class="row"><button class="btn" id="reviewBtn" hidden>Review saved frames</button></div>
+    <label class="set">Frame spacing
+      <select id="spacing"><option value="0.33">Tight: more overlap, more frames</option><option value="0.45">Normal</option><option value="0.6">Wide: fewer frames</option></select>
+    </label>
+    <p class="small">Frames stay inside this app only, never in your gallery. They are cleared after you save a scan file, and anything older than 2 days is cleared automatically.</p>
+  </div>
+</section>
+
+<style>
+#scan{background:#000}
+#scan video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 10px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;background:linear-gradient(#000c,#0000)}
+.tag{background:var(--y);color:var(--yk);border:0;border-radius:8px;padding:6px 14px 8px;text-align:left;box-shadow:0 3px 0 #000}
+.tag small{display:block;font-size:12px;font-weight:600}
+.tag b{font-size:34px;display:block}
+.counts{text-align:right;font-size:14px;color:#ddd}
+.counts b{font-size:28px;display:block;color:#fff}
+.speed{position:absolute;left:50%;bottom:calc(130px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:8px 16px;border-radius:999px;font-weight:700;font-size:18px;background:#000a;color:#fff;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.speed i{width:14px;height:14px;border-radius:50%;background:var(--mute);display:block}
+.speed.go i{background:var(--go)}.speed.warn i{background:var(--warn)}.speed.stop i{background:var(--stop)}
+.frame{position:absolute;inset:18% 6% 22%;border:2px solid #fff6;border-radius:12px;pointer-events:none}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+#flash.on{opacity:.45;transition:none}
+.toast{position:absolute;left:50%;top:30%;transform:translateX(-50%);background:var(--y);color:var(--yk);font-weight:700;padding:8px 14px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1}
+.bottom{position:absolute;left:0;right:0;bottom:0;padding:16px 16px max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;background:linear-gradient(#0000,#000c)}
+.bottom .btn{background:#0008;border-color:#fff4;color:#fff;min-width:0}
+.bottom .btn[aria-pressed=true]{background:var(--y);color:var(--yk);border-color:var(--y)}
+.rec{width:84px;height:84px;border-radius:50%;border:5px solid #fff;background:var(--stop);font:700 16px Barlow,sans-serif;color:#fff}
+.rec.paused{background:var(--y);color:var(--yk)}
+.left{justify-self:start}.right{justify-self:end}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:18px 18px 0 0;padding:18px 16px max(18px,env(safe-area-inset-bottom));display:grid;gap:10px}
+.sheet[hidden]{display:none}
+.sheet input{min-height:52px;border-radius:12px;border:1px solid #3a4046;background:var(--pan);padding:8px 14px;font-size:20px;text-transform:uppercase}
+</style>
+<section id="scan" class="screen" hidden>
+  <video id="v" playsinline muted autoplay></video>
+  <div class="frame"></div>
+  <div id="flash"></div>
+  <div class="top">
+    <button class="tag" id="bayBtn" aria-label="Change bay"><small>Bay</small><b class="code" id="bayTxt">Scan tag</b></button>
+    <div class="counts"><b class="code" id="nFrames">0</b>frames · <span id="nCodes">0</span> barcodes</div>
+  </div>
+  <div class="speed" id="speed"><i></i><span id="speedTxt">Point at a bay tag</span></div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="bottom">
+    <button class="btn left" id="torchBtn" aria-pressed="false" hidden>Light</button>
+    <button class="rec" id="recBtn">Start</button>
+    <button class="btn right" id="doneBtn">Done</button>
+  </div>
+  <div class="sheet" id="baySheet" hidden>
+    <b>Set bay by hand</b>
+    <input id="bayIn" placeholder="e.g. 04-C" autocapitalize="characters" autocomplete="off" aria-label="Bay code">
+    <div class="row"><button class="btn" id="bayCancel">Cancel</button><button class="btn pri" id="baySave">Set bay</button></div>
+  </div>
+</section>
+
+<style>
+#review{overflow:auto;padding:max(18px,env(safe-area-inset-top)) 16px 120px}
+#review .wrap{max-width:640px;margin:0 auto;width:100%}
+.rh{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+.rh h2{font-size:32px;margin:0}
+.sum{color:var(--mute);margin:0 0 14px}
+.bay{margin:16px 0}
+.bay h3{margin:0 0 8px;display:flex;align-items:center;gap:10px;font:700 24px "Barlow Condensed",sans-serif}
+.bay h3 span{background:var(--y);color:var(--yk);border-radius:6px;padding:0 8px}
+.bay h3 small{font:500 14px Barlow,sans-serif;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+.th{position:relative;border:0;padding:0;border-radius:8px;overflow:hidden;aspect-ratio:3/4;background:var(--pan)}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+.th span{position:absolute;left:0;right:0;bottom:0;background:#000b;font-size:12px;padding:3px 5px;color:#fff;text-align:left}
+.th.x{outline:3px solid var(--stop)}
+.actions{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid #2e3237;padding:12px 16px max(12px,env(safe-area-inset-bottom));display:grid;gap:10px}
+.actions .row{margin:0}
+.note{background:var(--pan);border-radius:12px;padding:12px;margin:10px 0}
+.note a{color:var(--y);font-weight:700}
+</style>
+<section id="review" class="screen" hidden>
+  <div class="wrap">
+    <div class="rh"><h2>This scan</h2><button class="btn" id="backBtn">Keep scanning</button></div>
+    <p class="sum" id="sum"></p>
+    <div id="saved" class="note" hidden>Saved to Downloads as <b id="fname"></b>. Open Shelf Map in Claude, go to <b>Scan</b>, tap <b>Load scan file</b> and pick it. <br><a href="https://claude.ai/artifact/WJJvtw8i9R8gDyLAFjFHt3" target="_blank" rel="noopener">Open Shelf Map</a></div>
+    <div id="bays"></div>
+    <p class="small">Tap a frame to mark it for removal before saving.</p>
+  </div>
+  <div class="actions">
+    <button class="btn pri go" id="saveBtn">Save scan file</button>
+    <div class="row"><button class="btn danger" id="clearBtn">Clear all frames</button></div>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" defer></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const ls = {get(k, d) { try { const v = localStorage.getItem('ss.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem('ss.' + k, JSON.stringify(v)); } catch {} }};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const cleanBay = s => String(s || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').replace(/^-+|-+$/g, '').slice(0, 16);
+const tagCode = s => { const m = /^BAY:([A-Z0-9][A-Z0-9-]{0,15})$/i.exec(String(s || '').trim()); return m ? cleanBay(m[1]) : null; };
+const posOf = (x, y, W, H) => ['top', 'middle', 'bottom'][Math.min(2, Math.floor(3 * y / H))] + ' ' + ['left', 'center', 'right'][Math.min(2, Math.floor(3 * x / W))];
+
+/* ---------- image math (same as Shelf Map) ---------- */
+function grayOf(ctx, w, h) { const d = ctx.getImageData(0, 0, w, h).data, g = new Uint8ClampedArray(w * h); for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8; return g; }
+function profiles(g, w, h) {
+  const cx = new Float32Array(w), cy = new Float32Array(h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = g[y * w + x]; cx[x] += v; cy[y] += v; }
+  const norm = a => { let m = 0; for (const v of a) m += v; m /= a.length; let sd = 0; for (let i = 0; i < a.length; i++) { a[i] -= m; sd += a[i] * a[i]; } sd = Math.sqrt(sd / a.length) || 1; for (let i = 0; i < a.length; i++) a[i] /= sd; return a; };
+  return {cx: norm(cx), cy: norm(cy)};
+}
+function bestShift(a, b, maxS) {
+  let best = 0, bs = -Infinity;
+  for (let s = -maxS; s <= maxS; s++) {
+    let sum = 0, n = 0;
+    for (let i = 0; i < a.length; i++) { const j = i + s; if (j < 0 || j >= b.length) continue; sum += a[i] * b[j]; n++; }
+    if (n < a.length * 0.6) continue;
+    const sc = sum / n - Math.abs(s) / a.length * 0.3; if (sc > bs) { bs = sc; best = s; }
+  }
+  return best;
+}
+function sharpness(g, w, h) { let s = 0, s2 = 0, n = 0; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; s += l; s2 += l * l; n++; } const m = s / n; return s2 / n - m * m; }
+
+/* ---------- storage: frames live in this app only ---------- */
+let dbp;
+function db() {
+  return dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('shelf-scanner', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('frames', {keyPath: 'id'});
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+}
+async function store(mode, fn) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('frames', mode), st = tx.objectStore('frames'); const out = fn(st); tx.oncomplete = () => res(out && out.result !== undefined ? out.result : out); tx.onerror = () => rej(tx.error); }); }
+const putFrame = f => store('readwrite', st => st.put(f));
+const allFrames = () => store('readonly', st => st.getAll());
+const delFrame = id => store('readwrite', st => st.delete(id));
+const clearFrames = () => store('readwrite', st => st.clear());
+
+/* ---------- state ---------- */
+const S = {
+  bay: ls.get('bay', ''), spacing: +ls.get('spacing', 0.45), running: false, stream: null, track: null,
+  pos: 0, lastPos: -1, lastT: 0, segT: 0, cand: null, prev: null, speed: 0, tick: 0, lastTick: 0,
+  pending: new Map(), seen: new Set(), frames: [], det: null, detecting: false, tagUntil: 0, wl: null, marked: new Set()
+};
+const v = $('#v');
+const mini = document.createElement('canvas'), mctx = mini.getContext('2d', {willReadFrequently: true});
+const sc = document.createElement('canvas'), sctx = sc.getContext('2d', {willReadFrequently: true});
+const cand = document.createElement('canvas'), cctx = cand.getContext('2d');
+const qc = document.createElement('canvas'), qctx = qc.getContext('2d', {willReadFrequently: true});
+
+function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; }
+let tt = 0;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 1600); }
+function buzz(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch {} }
+function hud() {
+  $('#bayTxt').textContent = S.bay || 'Scan tag';
+  $('#nFrames').textContent = S.frames.length;
+  $('#nCodes').textContent = S.seen.size;
+  $('#recBtn').textContent = S.running ? 'Pause' : 'Start';
+  $('#recBtn').classList.toggle('paused', !S.running);
+}
+function speedLight(cls, txt) { const el = $('#speed'); el.className = 'speed ' + cls; $('#speedTxt').textContent = txt; }
+
+/* ---------- camera ---------- */
+async function startCam() {
+  $('#camErr').hidden = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: 3840}, height: {ideal: 2160}, frameRate: {ideal: 30}}});
+    S.stream = stream; S.track = stream.getVideoTracks()[0];
+    v.srcObject = stream; await v.play();
+    const caps = (S.track.getCapabilities && S.track.getCapabilities()) || {};
+    $('#torchBtn').hidden = !caps.torch;
+    if (caps.focusMode && caps.focusMode.includes('continuous')) S.track.applyConstraints({advanced: [{focusMode: 'continuous'}]}).catch(() => {});
+    await new Promise(r => v.videoWidth ? r() : v.addEventListener('loadedmetadata', r, {once: true}));
+    size();
+    if ('BarcodeDetector' in window) {
+      try { const fm = await window.BarcodeDetector.getSupportedFormats(); S.det = new window.BarcodeDetector(fm && fm.length ? {formats: fm} : undefined); } catch { S.det = null; }
+    }
+    show('scan'); hud();
+    speedLight('', S.bay ? 'Tap Start' : 'Point at a bay tag');
+    loop();
+  } catch (e) {
+    const m = $('#camErr'); m.hidden = false;
+    m.textContent = e && e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow the camera for this site in Chrome settings, then try again.' : 'The camera could not start (' + ((e && e.name) || 'error') + ').';
+  }
+}
+function size() {
+  const W = v.videoWidth, H = v.videoHeight, fit = (c, edge) => { const k = Math.min(1, edge / Math.max(W, H)); c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k)); };
+  fit(mini, 96); fit(sc, 480); fit(cand, 2048); fit(qc, 960);
+}
+function stopCam() {
+  S.running = false;
+  if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+  S.stream = null; S.track = null; v.srcObject = null;
+  wake(false);
+}
+async function wake(on) {
+  try {
+    if (on && !S.wl && navigator.wakeLock) { S.wl = await navigator.wakeLock.request('screen'); S.wl.addEventListener('release', () => { S.wl = null; }); }
+    else if (!on && S.wl) { await S.wl.release(); S.wl = null; }
+  } catch {}
+}
+
+/* ---------- live loop ---------- */
+function loop() {
+  if (!S.stream) return;
+  requestAnimationFrame(loop);
+  const now = performance.now();
+  if (now - S.lastTick < 110 || !v.videoWidth) return;
+  S.lastTick = now; S.tick++;
+  const t = now / 1000;
+  if (mini.width !== Math.round(Math.min(1, 96 / Math.max(v.videoWidth, v.videoHeight)) * v.videoWidth)) size();
+  mctx.drawImage(v, 0, 0, mini.width, mini.height);
+  const pr = profiles(grayOf(mctx, mini.width, mini.height), mini.width, mini.height);
+  let mv = 0;
+  if (S.prev) mv = Math.max(Math.abs(bestShift(S.prev.cx, pr.cx, Math.round(mini.width * 0.25)) / mini.width), Math.abs(bestShift(S.prev.cy, pr.cy, Math.round(mini.height * 0.25)) / mini.height));
+  S.prev = pr;
+  S.speed = S.speed * 0.6 + mv * 0.4;
+  if (S.tick % 3 === 0) detect(t);
+  if (!S.running) { speedLight('', S.bay ? 'Bay ' + S.bay + ' · tap Start' : 'Point at a bay tag'); return; }
+  S.pos += mv;
+  const fast = S.speed > 0.09, tagView = t < S.tagUntil;
+  if (!S.bay) speedLight('warn', 'Point at a bay tag');
+  else if (tagView) speedLight('go', 'Bay ' + S.bay);
+  else if (fast) speedLight('stop', 'Slow down');
+  else if (S.speed > 0.05) speedLight('warn', 'A little slower');
+  else speedLight('go', S.speed < 0.006 ? 'Move along the shelf' : 'Good speed');
+  if (!S.bay || tagView) return;
+  sctx.drawImage(v, 0, 0, sc.width, sc.height);
+  const sharp = sharpness(grayOf(sctx, sc.width, sc.height), sc.width, sc.height);
+  const minPos = S.lastPos < 0 ? -1 : S.lastPos + 0.2;
+  if (!fast && S.pos >= minPos && (!S.cand || sharp > S.cand.sharp)) {
+    cctx.drawImage(v, 0, 0, cand.width, cand.height);
+    S.cand = {sharp, pos: S.pos, t};
+  }
+  if (S.cand && ((S.lastPos < 0 && t - S.segT >= 1.0) || (S.lastPos >= 0 && (S.pos - S.lastPos >= S.spacing || (t - S.lastT >= 4 && S.pos - S.lastPos >= 0.12))))) commit();
+}
+async function detect(t) {
+  if (S.detecting) return;
+  S.detecting = true;
+  try {
+    const W = v.videoWidth, H = v.videoHeight;
+    if (S.det) {
+      const rs = await S.det.detect(v);
+      for (const r of rs) {
+        const raw = String(r.rawValue || ''), b = r.boundingBox, tag = tagCode(raw);
+        if (tag) { if (b.width / W > 0.12) S.tagUntil = t + 0.6; await setBay(tag, t); continue; }
+        if (!raw || raw.length > 40) continue;
+        if (!S.seen.has(raw)) { S.seen.add(raw); buzz(20); hud(); }
+        S.pending.set(raw, {p: posOf(b.x + b.width / 2, b.y + b.height / 2, W, H), f: r.format || ''});
+      }
+    } else if (window.jsQR) {
+      qctx.drawImage(v, 0, 0, qc.width, qc.height);
+      const d = qctx.getImageData(0, 0, qc.width, qc.height), r = window.jsQR(d.data, qc.width, qc.height, {inversionAttempts: 'dontInvert'});
+      const tag = r && tagCode(r.data);
+      if (tag) { const a = r.location.topLeftCorner, b = r.location.topRightCorner; if (Math.hypot(b.x - a.x, b.y - a.y) / qc.width > 0.12) S.tagUntil = t + 0.6; await setBay(tag, t); }
+    }
+  } catch {}
+  S.detecting = false;
+}
+async function setBay(code, t) {
+  code = cleanBay(code); if (!code || code === S.bay) return;
+  if (S.running && S.cand && S.bay && S.pos - Math.max(S.lastPos, 0) >= 0.2) await commit();
+  await attachPending();
+  S.bay = code; ls.set('bay', code);
+  S.lastPos = -1; S.segT = t || performance.now() / 1000; S.cand = null;
+  buzz([40, 60, 40]); toast('Bay ' + code); hud();
+}
+async function commit() {
+  const c = S.cand; if (!c) return;
+  S.cand = null; S.lastPos = c.pos; S.lastT = c.t;
+  const bay = S.bay;
+  const blob = await new Promise(r => cand.toBlob(r, 'image/jpeg', 0.82));
+  if (!blob) return;
+  const th = document.createElement('canvas'); th.width = 180; th.height = Math.round(180 * cand.height / cand.width);
+  th.getContext('2d').drawImage(cand, 0, 0, th.width, th.height);
+  const codes = [...S.pending].map(([code, x]) => ({c: code, p: x.p, f: x.f})); S.pending.clear();
+  const f = {id: uid(), bay, at: Date.now(), blob, codes, thumb: th.toDataURL('image/jpeg', 0.6)};
+  try { await putFrame(f); } catch { toast('Phone storage is full'); return; }
+  S.frames.push({id: f.id, bay, at: f.at, codes: codes.length, thumb: f.thumb});
+  const fl = $('#flash'); fl.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('on')));
+  buzz(15); hud();
+}
+async function attachPending() {
+  if (!S.pending.size || !S.frames.length) return;
+  const last = S.frames[S.frames.length - 1];
+  const all = await allFrames(), f = all.find(x => x.id === last.id);
+  if (!f) return;
+  for (const [code, x] of S.pending) if (!f.codes.some(y => y.c === code)) f.codes.push({c: code, p: x.p, f: x.f});
+  S.pending.clear(); last.codes = f.codes.length;
+  await putFrame(f);
+}
+
+/* ---------- review + scan file ---------- */
+async function openReview() {
+  if (S.running) { S.running = false; wake(false); }
+  await attachPending();
+  const all = (await allFrames()).sort((a, b) => a.at - b.at);
+  S.frames = all.map(f => ({id: f.id, bay: f.bay, at: f.at, codes: f.codes.length, thumb: f.thumb}));
+  const byBay = new Map();
+  for (const f of S.frames) (byBay.get(f.bay) || byBay.set(f.bay, []).get(f.bay)).push(f);
+  const codes = all.reduce((n, f) => n + f.codes.length, 0);
+  $('#sum').textContent = S.frames.length ? `${S.frames.length} frames · ${byBay.size} bay${byBay.size === 1 ? '' : 's'} · ${codes} barcodes` : 'No frames yet. Go back and walk a shelf.';
+  $('#bays').innerHTML = [...byBay].map(([bay, list]) => `<div class="bay"><h3><span>${esc(bay)}</span><small>${list.length} frame${list.length === 1 ? '' : 's'}</small></h3><div class="grid">${list.map(f => `<button class="th${S.marked.has(f.id) ? ' x' : ''}" data-id="${esc(f.id)}"><img src="${esc(f.thumb)}" alt="Frame from bay ${esc(bay)}"><span>${S.marked.has(f.id) ? 'Remove' : f.codes ? f.codes + ' barcode' + (f.codes > 1 ? 's' : '') : '&nbsp;'}</span></button>`).join('')}</div></div>`).join('');
+  $('#saveBtn').disabled = !S.frames.length;
+  show('review');
+}
+const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+async function saveFile() {
+  const btn = $('#saveBtn'); btn.disabled = true; btn.textContent = 'Building file…';
+  try {
+    for (const id of S.marked) await delFrame(id);
+    S.marked.clear();
+    const all = (await allFrames()).sort((a, b) => a.at - b.at);
+    if (!all.length) throw new Error('No frames to save.');
+    const frames = [];
+    for (const f of all) frames.push({id: f.id, bay: f.bay, at: f.at, codes: f.codes, jpg: await b64(f.blob)});
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = `shelfscan-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+    const file = new Blob([JSON.stringify({app: 'shelf-scanner', v: 1, created: Date.now(), frames})], {type: 'application/json'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    await clearFrames();
+    S.frames = []; S.seen.clear(); S.pending.clear();
+    $('#fname').textContent = name; $('#saved').hidden = false;
+    $('#bays').innerHTML = ''; $('#sum').textContent = 'Scan file saved and frames cleared from the scanner.';
+  } catch (e) { alert((e && e.message) || 'Could not save the file.'); }
+  btn.textContent = 'Save scan file'; btn.disabled = !S.frames.length;
+}
+
+/* ---------- events ---------- */
+$('#goBtn').onclick = startCam;
+$('#reviewBtn').onclick = openReview;
+$('#recBtn').onclick = () => {
+  S.running = !S.running;
+  if (S.running) { S.lastPos = -1; S.segT = performance.now() / 1000; S.cand = null; wake(true); }
+  else { wake(false); speedLight('', 'Paused'); }
+  hud();
+};
+$('#doneBtn').onclick = openReview;
+$('#backBtn').onclick = () => { $('#saved').hidden = true; if (S.stream) { show('scan'); hud(); } else startCam(); };
+$('#torchBtn').onclick = async e => {
+  const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  try { await S.track.applyConstraints({advanced: [{torch: on}]}); e.currentTarget.setAttribute('aria-pressed', String(on)); } catch { toast('Light not available'); }
+};
+$('#bayBtn').onclick = () => { $('#baySheet').hidden = false; $('#bayIn').value = S.bay; $('#bayIn').focus(); };
+$('#bayCancel').onclick = () => { $('#baySheet').hidden = true; };
+$('#baySave').onclick = async () => { const c = cleanBay($('#bayIn').value); $('#baySheet').hidden = true; if (c) await setBay(c, performance.now() / 1000); };
+$('#bayIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('#baySave').click(); });
+$('#bays').addEventListener('click', e => { const b = e.target.closest('.th'); if (!b) return; const id = b.dataset.id; S.marked.has(id) ? S.marked.delete(id) : S.marked.add(id); openReview(); });
+$('#saveBtn').onclick = saveFile;
+$('#clearBtn').onclick = async e => {
+  const b = e.currentTarget;
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to clear everything'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear all frames'; }, 4000); return; }
+  await clearFrames(); S.frames = []; S.seen.clear(); S.pending.clear(); S.marked.clear(); delete b.dataset.armed; b.textContent = 'Clear all frames'; openReview();
+};
+const sp = $('#spacing'); sp.value = String(S.spacing); sp.onchange = () => { S.spacing = +sp.value; ls.set('spacing', S.spacing); };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && S.stream) { stopCam(); show('start'); refreshStart(); }
+});
+async function refreshStart() {
+  try {
+    const all = await allFrames(), cut = Date.now() - 2 * 86400000;
+    for (const f of all) if (f.at < cut) await delFrame(f.id);
+    const n = all.filter(f => f.at >= cut).length;
+    $('#reviewBtn').hidden = !n; $('#reviewBtn').textContent = `Review saved frames (${n})`;
+  } catch {}
+}
+refreshStart();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
