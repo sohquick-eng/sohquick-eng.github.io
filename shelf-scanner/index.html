@@ -204,7 +204,7 @@ const clearFrames = () => store('readwrite', st => st.clear());
 const S = {
   bay: ls.get('bay', ''), spacing: +ls.get('spacing', 0.45), running: false, stream: null, track: null,
   pos: 0, lastPos: -1, lastT: 0, segT: 0, cand: null, prev: null, speed: 0, tick: 0, lastTick: 0,
-  pending: new Map(), seen: new Set(), frames: [], det: null, detecting: false, tagUntil: 0, wl: null, marked: new Set()
+  pending: new Map(), seen: new Set(), reads: new Map(), frames: [], det: null, detecting: false, tagUntil: 0, wl: null, marked: new Set()
 };
 const v = $('#v');
 const mini = document.createElement('canvas'), mctx = mini.getContext('2d', {willReadFrequently: true});
@@ -310,6 +310,8 @@ async function detect(t) {
         const raw = String(r.rawValue || ''), b = r.boundingBox, tag = tagCode(raw);
         if (tag) { if (b.width / W > 0.12) S.tagUntil = t + 0.6; await setBay(tag, t); continue; }
         if (!raw || raw.length > 40) continue;
+        const n = (S.reads.get(raw) || 0) + 1; S.reads.set(raw, n);
+        if (n < 2) continue;
         if (!S.seen.has(raw)) { S.seen.add(raw); buzz(20); hud(); }
         S.pending.set(raw, {p: posOf(b.x + b.width / 2, b.y + b.height / 2, W, H), f: r.format || ''});
       }
@@ -385,7 +387,7 @@ async function saveFile() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     await clearFrames();
-    S.frames = []; S.seen.clear(); S.pending.clear();
+    S.frames = []; S.seen.clear(); S.reads.clear(); S.pending.clear();
     $('#fname').textContent = name; $('#saved').hidden = false;
     setTimeout(() => { try { window.open($('#openMap').href, '_blank', 'noopener'); } catch {} }, 700);
     $('#bays').innerHTML = ''; $('#sum').textContent = 'Scan file saved and frames cleared from the scanner.';
@@ -417,7 +419,7 @@ $('#saveBtn').onclick = saveFile;
 $('#clearBtn').onclick = async e => {
   const b = e.currentTarget;
   if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to clear everything'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear all frames'; }, 4000); return; }
-  await clearFrames(); S.frames = []; S.seen.clear(); S.pending.clear(); S.marked.clear(); delete b.dataset.armed; b.textContent = 'Clear all frames'; openReview();
+  await clearFrames(); S.frames = []; S.seen.clear(); S.reads.clear(); S.pending.clear(); S.marked.clear(); delete b.dataset.armed; b.textContent = 'Clear all frames'; openReview();
 };
 const sp = $('#spacing'); sp.value = String(S.spacing); sp.onchange = () => { S.spacing = +sp.value; ls.set('spacing', S.spacing); };
 document.addEventListener('visibilitychange', () => {
