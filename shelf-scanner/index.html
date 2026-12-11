@@ -58,16 +58,13 @@ select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:va
     <div class="mark"><i></i><h1>Shelf Scanner</h1></div>
     <ol class="steps">
       <li><b class="code">1</b><p><strong>Point at a bay tag.</strong>The scanner reads it and starts that bay.</p></li>
-      <li><b class="code">2</b><p><strong>Walk the shelf slowly.</strong>Keep the light green. Frames and barcodes are captured for you.</p></li>
+      <li><b class="code">2</b><p><strong>Tap the shutter for each shelf section.</strong>Hold still until the light is green. Barcodes are read live while you aim.</p></li>
       <li><b class="code">3</b><p><strong>Tap Done, then Save scan file.</strong>Load that file in Shelf Map and Claude reads the labels.</p></li>
     </ol>
     <button class="btn pri go" id="goBtn">Start camera</button>
     <p id="camErr" class="err" hidden></p>
-    <div class="row"><button class="btn" id="reviewBtn" hidden>Review saved frames</button></div>
-    <label class="set">Frame spacing
-      <select id="spacing"><option value="0.33">Tight: more overlap, more frames</option><option value="0.45">Normal</option><option value="0.6">Wide: fewer frames</option></select>
-    </label>
-    <p class="small">Frames stay inside this app only, never in your gallery. They are cleared after you save a scan file, and anything older than 2 days is cleared automatically.</p>
+    <div class="row"><button class="btn" id="reviewBtn" hidden>Review saved photos</button></div>
+    <p class="small" style="margin-top:18px">Photos stay inside this app only, never in your gallery. They are cleared after you save a scan file, and anything older than 2 days is cleared automatically.</p>
   </div>
 </section>
 
@@ -91,9 +88,10 @@ select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:va
 .bottom{position:absolute;left:0;right:0;bottom:0;padding:16px 16px max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;background:linear-gradient(#0000,#000c)}
 .bottom .btn{background:#0008;border-color:#fff4;color:#fff;min-width:0}
 .bottom .btn[aria-pressed=true]{background:var(--y);color:var(--yk);border-color:var(--y)}
-.rec{width:84px;height:84px;border-radius:50%;border:5px solid #fff;background:var(--stop);font:700 16px Barlow,sans-serif;color:#fff}
-.rec.paused{background:var(--y);color:var(--yk)}
-.left{justify-self:start}.right{justify-self:end}
+.rec{width:84px;height:84px;border-radius:50%;border:5px solid #fff;background:#fff;box-shadow:inset 0 0 0 4px #000;padding:0;touch-action:manipulation;transition:transform .08s}
+.rec:active,.rec.busy{transform:scale(.9);background:#ddd}
+.rec.nobay{background:#fff5;border-color:#fff8}
+.left{justify-self:start;grid-column:1}.rec{grid-column:2}.right{justify-self:end;grid-column:3}
 .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:18px 18px 0 0;padding:18px 16px max(18px,env(safe-area-inset-bottom));display:grid;gap:10px}
 .sheet[hidden]{display:none}
 .sheet input{min-height:52px;border-radius:12px;border:1px solid #3a4046;background:var(--pan);padding:8px 14px;font-size:20px;text-transform:uppercase}
@@ -104,13 +102,13 @@ select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:va
   <div id="flash"></div>
   <div class="top">
     <button class="tag" id="bayBtn" aria-label="Change bay"><small>Bay</small><b class="code" id="bayTxt">Scan tag</b></button>
-    <div class="counts"><b class="code" id="nFrames">0</b>frames · <span id="nCodes">0</span> barcodes</div>
+    <div class="counts"><b class="code" id="nFrames">0</b>photos · <span id="nCodes">0</span> barcodes</div>
   </div>
   <div class="speed" id="speed"><i></i><span id="speedTxt">Point at a bay tag</span></div>
   <div class="toast" id="toast" role="status"></div>
   <div class="bottom">
     <button class="btn left" id="torchBtn" aria-pressed="false" hidden>Light</button>
-    <button class="rec" id="recBtn">Start</button>
+    <button class="rec" id="recBtn" aria-label="Take photo"></button>
     <button class="btn right" id="doneBtn">Done</button>
   </div>
   <div class="sheet" id="baySheet" hidden>
@@ -146,11 +144,11 @@ select{min-height:48px;border-radius:12px;border:1px solid #3a4046;background:va
     <p class="sum" id="sum"></p>
     <div id="saved" class="note" hidden><p style="margin:0 0 10px">Saved <b id="fname"></b> to Downloads. In Shelf Map, tap <b>Load scan file</b> and pick it; it's the newest file.</p><a class="btn pri go" id="openMap" href="https://claude.ai/artifact/WJJvtw8i9R8gDyLAFjFHt3#scan" target="_blank" rel="noopener">Open Shelf Map</a></div>
     <div id="bays"></div>
-    <p class="small">Tap a frame to mark it for removal before saving.</p>
+    <p class="small">Tap a photo to mark it for removal before saving.</p>
   </div>
   <div class="actions">
     <button class="btn pri go" id="saveBtn">Save scan file</button>
-    <div class="row"><button class="btn danger" id="clearBtn">Clear all frames</button></div>
+    <div class="row"><button class="btn danger" id="clearBtn">Clear all photos</button></div>
   </div>
 </section>
 
@@ -202,8 +200,7 @@ const clearFrames = () => store('readwrite', st => st.clear());
 
 /* ---------- state ---------- */
 const S = {
-  bay: ls.get('bay', ''), spacing: +ls.get('spacing', 0.45), running: false, stream: null, track: null,
-  pos: 0, lastPos: -1, lastT: 0, segT: 0, cand: null, prev: null, speed: 0, tick: 0, lastTick: 0,
+  bay: ls.get('bay', ''), stream: null, track: null, shooting: false, prev: null, speed: 0, tick: 0, lastTick: 0,
   pending: new Map(), seen: new Set(), reads: new Map(), frames: [], det: null, detecting: false, tagUntil: 0, wl: null, marked: new Set()
 };
 const v = $('#v');
@@ -220,8 +217,7 @@ function hud() {
   $('#bayTxt').textContent = S.bay || 'Scan tag';
   $('#nFrames').textContent = S.frames.length;
   $('#nCodes').textContent = S.seen.size;
-  $('#recBtn').textContent = S.running ? 'Pause' : 'Start';
-  $('#recBtn').classList.toggle('paused', !S.running);
+  $('#recBtn').classList.toggle('nobay', !S.bay);
 }
 function speedLight(cls, txt) { const el = $('#speed'); el.className = 'speed ' + cls; $('#speedTxt').textContent = txt; }
 
@@ -240,8 +236,8 @@ async function startCam() {
     if ('BarcodeDetector' in window) {
       try { const fm = await window.BarcodeDetector.getSupportedFormats(); S.det = new window.BarcodeDetector(fm && fm.length ? {formats: fm} : undefined); } catch { S.det = null; }
     }
-    show('scan'); hud();
-    speedLight('', S.bay ? 'Tap Start' : 'Point at a bay tag');
+    show('scan'); hud(); wake(true);
+    speedLight('', S.bay ? 'Tap the shutter' : 'Point at a bay tag');
     loop();
   } catch (e) {
     const m = $('#camErr'); m.hidden = false;
@@ -253,7 +249,6 @@ function size() {
   fit(mini, 96); fit(sc, 480); fit(cand, 2048); fit(qc, 960);
 }
 function stopCam() {
-  S.running = false;
   if (S.stream) S.stream.getTracks().forEach(t => t.stop());
   S.stream = null; S.track = null; v.srcObject = null;
   wake(false);
@@ -265,7 +260,7 @@ async function wake(on) {
   } catch {}
 }
 
-/* ---------- live loop ---------- */
+/* ---------- live loop: steadiness light + live barcode and bay tag reading ---------- */
 function loop() {
   if (!S.stream) return;
   requestAnimationFrame(loop);
@@ -281,23 +276,32 @@ function loop() {
   S.prev = pr;
   S.speed = S.speed * 0.6 + mv * 0.4;
   if (S.tick % 3 === 0) detect(t);
-  if (!S.running) { speedLight('', S.bay ? 'Bay ' + S.bay + ' · tap Start' : 'Point at a bay tag'); return; }
-  S.pos += mv;
-  const fast = S.speed > 0.09, tagView = t < S.tagUntil;
+  if (S.shooting) return;
   if (!S.bay) speedLight('warn', 'Point at a bay tag');
-  else if (tagView) speedLight('go', 'Bay ' + S.bay);
-  else if (fast) speedLight('stop', 'Slow down');
-  else if (S.speed > 0.05) speedLight('warn', 'A little slower');
-  else speedLight('go', S.speed < 0.006 ? 'Move along the shelf' : 'Good speed');
-  if (!S.bay || tagView) return;
-  sctx.drawImage(v, 0, 0, sc.width, sc.height);
-  const sharp = sharpness(grayOf(sctx, sc.width, sc.height), sc.width, sc.height);
-  const minPos = S.lastPos < 0 ? -1 : S.lastPos + 0.2;
-  if (!fast && S.pos >= minPos && (!S.cand || sharp > S.cand.sharp)) {
-    cctx.drawImage(v, 0, 0, cand.width, cand.height);
-    S.cand = {sharp, pos: S.pos, t};
-  }
-  if (S.cand && ((S.lastPos < 0 && t - S.segT >= 1.0) || (S.lastPos >= 0 && (S.pos - S.lastPos >= S.spacing || (t - S.lastT >= 4 && S.pos - S.lastPos >= 0.12))))) commit();
+  else if (t < S.tagUntil) speedLight('go', 'Bay ' + S.bay);
+  else if (S.speed > 0.05) speedLight('stop', 'Hold still');
+  else if (S.speed > 0.015) speedLight('warn', 'Steady…');
+  else speedLight('go', 'Ready · tap the shutter');
+}
+const nextFrame = () => new Promise(r => v.requestVideoFrameCallback ? v.requestVideoFrameCallback(() => r()) : requestAnimationFrame(() => r()));
+async function shoot() {
+  if (S.shooting || !S.stream || !v.videoWidth) return;
+  if (!S.bay) { buzz(120); toast('Scan a bay tag first, or tap Bay'); return; }
+  S.shooting = true; $('#recBtn').classList.add('busy');
+  const fl = $('#flash'); fl.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('on')));
+  buzz(15); speedLight('go', 'Hold…');
+  try {
+    // the tap itself shakes the phone, so keep the sharpest frame from the next ~0.4 s
+    let best = -1;
+    const end = performance.now() + 400;
+    do {
+      await nextFrame();
+      sctx.drawImage(v, 0, 0, sc.width, sc.height);
+      const sh = sharpness(grayOf(sctx, sc.width, sc.height), sc.width, sc.height);
+      if (sh > best) { best = sh; cctx.drawImage(v, 0, 0, cand.width, cand.height); }
+    } while (performance.now() < end);
+    await commit(S.bay);
+  } finally { S.shooting = false; $('#recBtn').classList.remove('busy'); }
 }
 async function detect(t) {
   if (S.detecting) return;
@@ -326,16 +330,11 @@ async function detect(t) {
 }
 async function setBay(code, t) {
   code = cleanBay(code); if (!code || code === S.bay) return;
-  if (S.running && S.cand && S.bay && S.pos - Math.max(S.lastPos, 0) >= 0.2) await commit();
   await attachPending();
   S.bay = code; ls.set('bay', code);
-  S.lastPos = -1; S.segT = t || performance.now() / 1000; S.cand = null;
   buzz([40, 60, 40]); toast('Bay ' + code); hud();
 }
-async function commit() {
-  const c = S.cand; if (!c) return;
-  S.cand = null; S.lastPos = c.pos; S.lastT = c.t;
-  const bay = S.bay;
+async function commit(bay) {
   const blob = await new Promise(r => cand.toBlob(r, 'image/jpeg', 0.82));
   if (!blob) return;
   const th = document.createElement('canvas'); th.width = 180; th.height = Math.round(180 * cand.height / cand.width);
@@ -344,8 +343,7 @@ async function commit() {
   const f = {id: uid(), bay, at: Date.now(), blob, codes, thumb: th.toDataURL('image/jpeg', 0.6)};
   try { await putFrame(f); } catch { toast('Phone storage is full'); return; }
   S.frames.push({id: f.id, bay, at: f.at, codes: codes.length, thumb: f.thumb});
-  const fl = $('#flash'); fl.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('on')));
-  buzz(15); hud();
+  hud();
 }
 async function attachPending() {
   if (!S.pending.size || !S.frames.length) return;
@@ -359,15 +357,15 @@ async function attachPending() {
 
 /* ---------- review + scan file ---------- */
 async function openReview() {
-  if (S.running) { S.running = false; wake(false); }
+  wake(false);
   await attachPending();
   const all = (await allFrames()).sort((a, b) => a.at - b.at);
   S.frames = all.map(f => ({id: f.id, bay: f.bay, at: f.at, codes: f.codes.length, thumb: f.thumb}));
   const byBay = new Map();
   for (const f of S.frames) (byBay.get(f.bay) || byBay.set(f.bay, []).get(f.bay)).push(f);
   const codes = all.reduce((n, f) => n + f.codes.length, 0);
-  $('#sum').textContent = S.frames.length ? `${S.frames.length} frames · ${byBay.size} bay${byBay.size === 1 ? '' : 's'} · ${codes} barcodes` : 'No frames yet. Go back and walk a shelf.';
-  $('#bays').innerHTML = [...byBay].map(([bay, list]) => `<div class="bay"><h3><span>${esc(bay)}</span><small>${list.length} frame${list.length === 1 ? '' : 's'}</small></h3><div class="grid">${list.map(f => `<button class="th${S.marked.has(f.id) ? ' x' : ''}" data-id="${esc(f.id)}"><img src="${esc(f.thumb)}" alt="Frame from bay ${esc(bay)}"><span>${S.marked.has(f.id) ? 'Remove' : f.codes ? f.codes + ' barcode' + (f.codes > 1 ? 's' : '') : '&nbsp;'}</span></button>`).join('')}</div></div>`).join('');
+  $('#sum').textContent = S.frames.length ? `${S.frames.length} photo${S.frames.length === 1 ? '' : 's'} · ${byBay.size} bay${byBay.size === 1 ? '' : 's'} · ${codes} barcodes` : 'No photos yet. Go back and shoot a shelf.';
+  $('#bays').innerHTML = [...byBay].map(([bay, list]) => `<div class="bay"><h3><span>${esc(bay)}</span><small>${list.length} photo${list.length === 1 ? '' : 's'}</small></h3><div class="grid">${list.map(f => `<button class="th${S.marked.has(f.id) ? ' x' : ''}" data-id="${esc(f.id)}"><img src="${esc(f.thumb)}" alt="Photo from bay ${esc(bay)}"><span>${S.marked.has(f.id) ? 'Remove' : f.codes ? f.codes + ' barcode' + (f.codes > 1 ? 's' : '') : '&nbsp;'}</span></button>`).join('')}</div></div>`).join('');
   $('#saveBtn').disabled = !S.frames.length;
   show('review');
 }
@@ -378,7 +376,7 @@ async function saveFile() {
     for (const id of S.marked) await delFrame(id);
     S.marked.clear();
     const all = (await allFrames()).sort((a, b) => a.at - b.at);
-    if (!all.length) throw new Error('No frames to save.');
+    if (!all.length) throw new Error('No photos to save.');
     const frames = [];
     for (const f of all) frames.push({id: f.id, bay: f.bay, at: f.at, codes: f.codes, jpg: await b64(f.blob)});
     const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -390,7 +388,7 @@ async function saveFile() {
     S.frames = []; S.seen.clear(); S.reads.clear(); S.pending.clear();
     $('#fname').textContent = name; $('#saved').hidden = false;
     setTimeout(() => { try { window.open($('#openMap').href, '_blank', 'noopener'); } catch {} }, 700);
-    $('#bays').innerHTML = ''; $('#sum').textContent = 'Scan file saved and frames cleared from the scanner.';
+    $('#bays').innerHTML = ''; $('#sum').textContent = 'Scan file saved and photos cleared from the scanner.';
   } catch (e) { alert((e && e.message) || 'Could not save the file.'); }
   btn.textContent = 'Save scan file'; btn.disabled = !S.frames.length;
 }
@@ -398,14 +396,9 @@ async function saveFile() {
 /* ---------- events ---------- */
 $('#goBtn').onclick = startCam;
 $('#reviewBtn').onclick = openReview;
-$('#recBtn').onclick = () => {
-  S.running = !S.running;
-  if (S.running) { S.lastPos = -1; S.segT = performance.now() / 1000; S.cand = null; wake(true); }
-  else { wake(false); speedLight('', 'Paused'); }
-  hud();
-};
+$('#recBtn').onclick = shoot;
 $('#doneBtn').onclick = openReview;
-$('#backBtn').onclick = () => { $('#saved').hidden = true; if (S.stream) { show('scan'); hud(); } else startCam(); };
+$('#backBtn').onclick = () => { $('#saved').hidden = true; if (S.stream) { show('scan'); hud(); wake(true); } else startCam(); };
 $('#torchBtn').onclick = async e => {
   const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
   try { await S.track.applyConstraints({advanced: [{torch: on}]}); e.currentTarget.setAttribute('aria-pressed', String(on)); } catch { toast('Light not available'); }
@@ -418,10 +411,9 @@ $('#bays').addEventListener('click', e => { const b = e.target.closest('.th'); i
 $('#saveBtn').onclick = saveFile;
 $('#clearBtn').onclick = async e => {
   const b = e.currentTarget;
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to clear everything'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear all frames'; }, 4000); return; }
-  await clearFrames(); S.frames = []; S.seen.clear(); S.reads.clear(); S.pending.clear(); S.marked.clear(); delete b.dataset.armed; b.textContent = 'Clear all frames'; openReview();
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to clear everything'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear all photos'; }, 4000); return; }
+  await clearFrames(); S.frames = []; S.seen.clear(); S.reads.clear(); S.pending.clear(); S.marked.clear(); delete b.dataset.armed; b.textContent = 'Clear all photos'; openReview();
 };
-const sp = $('#spacing'); sp.value = String(S.spacing); sp.onchange = () => { S.spacing = +sp.value; ls.set('spacing', S.spacing); };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && S.stream) { stopCam(); show('start'); refreshStart(); }
 });
@@ -430,7 +422,7 @@ async function refreshStart() {
     const all = await allFrames(), cut = Date.now() - 2 * 86400000;
     for (const f of all) if (f.at < cut) await delFrame(f.id);
     const n = all.filter(f => f.at >= cut).length;
-    $('#reviewBtn').hidden = !n; $('#reviewBtn').textContent = `Review saved frames (${n})`;
+    $('#reviewBtn').hidden = !n; $('#reviewBtn').textContent = `Review saved photos (${n})`;
   } catch {}
 }
 refreshStart();
